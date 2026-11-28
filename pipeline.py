@@ -102,16 +102,34 @@ class UltralyticsDetector:
     through ultralytics so letterbox + NMS + box extraction are handled."""
 
     def __init__(self, model_path, device, detect_label, device_label):
-        from ultralytics import YOLO
-        self._m = YOLO(str(model_path), task='segment')
-        self._device = device
-        self._detect_label = detect_label
-        self._device_label = device_label
-        # Fail fast here (caller catches -> cpu fallback) rather than at
-        # the first frame: a tiny dummy inference proves the device works.
-        import numpy as np
-        self._m(np.zeros((64, 64, 3), dtype=np.uint8), device=device,
-                verbose=False)
+        # Intel inference is on the GPU. CPU tensor preprocessing and NMS
+        # are small; a machine-wide PyTorch pool spends more CPU coordinating
+        # these operations than doing them. Keep CPU-only and CUDA paths as-is.
+        intel = isinstance(device, str) and device.startswith('intel:')
+        previous_threads = None
+        if intel:
+            import torch
+            previous_threads = torch.get_num_threads()
+            torch.set_num_threads(1)
+        try:
+            from ultralytics import YOLO
+            self._m = YOLO(str(model_path), task='segment')
+            self._device = device
+            self._detect_label = detect_label
+            self._device_label = device_label
+            # Prove inference works before retaining the accelerated policy.
+            import numpy as np
+            self._m(np.zeros((64, 64, 3), dtype=np.uint8), device=device,
+                    verbose=False)
+            if intel and torch.get_num_threads() != 1:
+                # A backend/library initialization may reset its global pool.
+                torch.set_num_threads(1)
+            if intel:
+                print('[INFO] Intel GPU pipeline: PyTorch CPU threads=1')
+        except BaseException:
+            if previous_threads is not None:
+                torch.set_num_threads(previous_threads)
+            raise
 
     def detect(self, frame, conf=0.3):
         results = self._m(frame, conf=conf, device=self._device,

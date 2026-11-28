@@ -131,5 +131,37 @@ class TestBuildDetectorFallback(unittest.TestCase):
             self.assertIsInstance(det, _StubDetector)
 
 
+class TestIntelHostThreads(unittest.TestCase):
+    def construct(self, device='intel:gpu.0', fail=False, reset=False):
+        state={'threads':8,'calls':[],'seen':[]}
+        def set_threads(n):state['threads']=n;state['calls'].append(n)
+        torch=SimpleNamespace(get_num_threads=lambda:state['threads'],set_num_threads=set_threads)
+        class Model:
+            def __call__(self,*args,**kwargs):
+                state['seen'].append(state['threads'])
+                if fail:raise RuntimeError('Synthetic GPU initialization failure')
+                if reset:state['threads']=8
+        def model(*args,**kwargs):
+            state['seen'].append(state['threads']);return Model()
+        numpy=SimpleNamespace(zeros=lambda *a,**k:None,uint8='synthetic')
+        with mock.patch.dict(sys.modules,{'torch':torch,'ultralytics':SimpleNamespace(YOLO=model),'numpy':numpy}):
+            if fail:
+                with self.assertRaises(RuntimeError):pl.UltralyticsDetector('model',device,'backend','device')
+            else:pl.UltralyticsDetector('model',device,'backend','device')
+        return state
+
+    def test_intel_limits_before_model_work(self):
+        s=self.construct();self.assertEqual([1,1],s['seen']);self.assertEqual(1,s['threads'])
+
+    def test_failure_restores_cpu_fallback_capacity(self):
+        s=self.construct(fail=True);self.assertEqual(8,s['threads']);self.assertEqual([1,8],s['calls'])
+
+    def test_backend_reset_cannot_restore_large_runtime_pool(self):
+        s=self.construct(reset=True);self.assertEqual(1,s['threads']);self.assertEqual([1,1],s['calls'])
+
+    def test_cuda_keeps_existing_policy(self):
+        s=self.construct(device=0);self.assertEqual(8,s['threads']);self.assertEqual([],s['calls'])
+
+
 if __name__ == '__main__':
     unittest.main()
