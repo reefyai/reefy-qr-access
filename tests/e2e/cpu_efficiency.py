@@ -205,11 +205,15 @@ def run_profile(work, port, *, diagnostic=None):
     video=make_fixture(work)
     server_path=Path(os.environ['QR_CPU_MEDIAMTX']) if os.environ.get('QR_CPU_MEDIAMTX') else ensure_mediamtx(work)
     assert hashlib.sha256(server_path.read_bytes()).hexdigest()==MEDIAMTX_BINARY_SHA256, 'Synthetic relay binary drifted'
-    server=subprocess.Popen([str(server_path)],cwd=work,env=dict(os.environ,MTX_RTSPADDRESS=f':{port}',MTX_APIADDRESS=f'127.0.0.1:{port+1}',MTX_HLS='no',MTX_WEBRTC='no',MTX_RTMP='no',MTX_SRT='no'),stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+    config=work/'mediamtx.yml'
+    config.write_text(f'rtspAddress: 127.0.0.1:{port}\nprotocols: [tcp]\nrtmp: no\nhls: no\nwebrtc: no\nsrt: no\npaths:\n  all_others:\n    source: publisher\n')
+    relay_log=(work/'relay.log').open('w')
+    publisher_log=(work/'publisher.log').open('w')
+    server=subprocess.Popen([str(server_path),str(config)],cwd=work,stdout=relay_log,stderr=subprocess.STDOUT)
     time.sleep(1)
-    publisher=subprocess.Popen(['ffmpeg','-hide_banner','-loglevel','error','-re','-stream_loop','-1','-i',str(video),'-c','copy','-f','rtsp',f'rtsp://127.0.0.1:{port}/cam0'],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+    publisher=subprocess.Popen(['ffmpeg','-hide_banner','-loglevel','error','-re','-stream_loop','-1','-i',str(video),'-c','copy','-f','rtsp','-rtsp_transport','tcp',f'rtsp://127.0.0.1:{port}/cam0'],stdout=publisher_log,stderr=subprocess.STDOUT)
     try:
-        assert wait_for_paths(1,port)=={0}
+        assert wait_for_paths(1,port)=={0}, 'Synthetic publisher not ready; inspect relay.log and publisher.log'
         old=Path.cwd();os.chdir(work)
         try:result=measure(work,port,diagnostic=diagnostic)
         finally:os.chdir(old)
@@ -218,6 +222,7 @@ def run_profile(work, port, *, diagnostic=None):
         for p in (publisher,server):
             try:p.wait(timeout=10)
             except subprocess.TimeoutExpired:p.kill();p.wait()
+        relay_log.close();publisher_log.close()
     (work/'result.json').write_text(json.dumps(result,indent=2)+'\n')
     return result
 
