@@ -99,6 +99,14 @@ def make_fixture(work):
     return output
 
 
+def decoder_pid():
+    import psutil
+    children=[p for p in psutil.Process().children()
+              if p.name()=='ffmpeg' and '-hwaccel' in p.cmdline()]
+    assert len(children)==1, 'Expected exactly one hardware decode child'
+    return children[0].pid
+
+
 def measure(work, port, *, diagnostic=None):
     # This directory is new and owned by the test, never an installed app's data.
     os.environ['QR_CONFIG_DIR']=str(work/'config')
@@ -153,10 +161,7 @@ def measure(work, port, *, diagnostic=None):
                         child=getattr(getattr(self,'_reader',None),'_proc',None)
                         # Production CameraReader keeps the decoder local; obtain
                         # its FFmpeg child from proc without changing its lifecycle.
-                        import psutil
-                        children=[p for p in psutil.Process().children() if p.name()=='ffmpeg']
-                        assert len(children)==1, 'Expected exactly one decode child'
-                        state['child']=children[0].pid;state['start_child']=proc_cpu(state['child']);t=os.times();state['start_reaped']=t.children_user+t.children_system
+                        state['child']=decoder_pid();state['start_child']=proc_cpu(state['child']);t=os.times();state['start_reaped']=t.children_user+t.children_system
                         entry['measured']=True
                 state['current']['last']=captured
                 if state['started'] is not None and time.monotonic()-state['started']>=SECONDS:qr._running=False

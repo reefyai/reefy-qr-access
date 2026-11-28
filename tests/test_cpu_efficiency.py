@@ -2,6 +2,9 @@
 import importlib.util
 from pathlib import Path
 import unittest
+from unittest import mock
+from types import SimpleNamespace
+import sys
 
 spec=importlib.util.spec_from_file_location('efficiency',Path(__file__).parent/'e2e/cpu_efficiency.py')
 m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
@@ -21,6 +24,18 @@ class CpuGateTests(unittest.TestCase):
         self.assertEqual(75,m.compare(base,good())['cpu_saving_percent'])
         for values in ({'cpu_cores':1.6},{'presentation_latency_p95_ms':150},{'fps':9.1},{'eligible_presentations':10}):
             with self.subTest(values=values),self.assertRaises(AssertionError):m.compare(base,{**good(),**values})
+
+
+class DecodeChildTests(unittest.TestCase):
+    def fake(self,pid,args):return SimpleNamespace(pid=pid,name=lambda:'ffmpeg',cmdline=lambda:args)
+    def run_with(self,children):
+        with mock.patch.dict(sys.modules,{'psutil':SimpleNamespace(Process=lambda:SimpleNamespace(children=lambda:children))}):
+            return m.decoder_pid()
+    def test_publisher_cpu_is_not_mistaken_for_decode_cpu(self):
+        self.assertEqual(22,self.run_with([self.fake(11,['ffmpeg','-c','copy']),self.fake(22,['ffmpeg','-hwaccel','vaapi'])]))
+    def test_missing_or_duplicate_decode_child_fails(self):
+        for children in ([],[self.fake(21,['ffmpeg','-hwaccel','vaapi']),self.fake(22,['ffmpeg','-hwaccel','vaapi'])]):
+            with self.assertRaises(AssertionError):self.run_with(children)
 
 
 class FixtureTests(unittest.TestCase):
