@@ -99,6 +99,7 @@ def make_fixture(work):
 def measure(work, port, *, diagnostic=None):
     # This directory is new and owned by the test, never an installed app's data.
     os.environ['QR_CONFIG_DIR']=str(work/'config')
+    sys.path.insert(0,str(ROOT))
     import qr_live as qr
     import pipeline
     import video_decode
@@ -137,7 +138,9 @@ def measure(work, port, *, diagnostic=None):
             frame,count,captured=super().get_frame()
             if frame is not None:
                 code=frame_code(frame)
-                assert 1<=code<=8, 'Fixture marker lost'
+                if not 1<=code<=8:
+                    assert state['started'] is None, 'Fixture marker lost during measurement'
+                    return None,count,captured
                 if state['current'] is None or code!=state['current']['code']:
                     entry={'code':code,'first':captured,'last':captured,'tokens':set(),'granted':False,'measured':state['started'] is not None}
                     state['current']=entry;state['entries'].append(entry)
@@ -227,9 +230,40 @@ def run_profile(work, port, *, diagnostic=None):
     return result
 
 
+def microprofile():
+    """Diagnostic only: isolate CPU pools before the full RTSP qualification."""
+    sys.path.insert(0,str(ROOT))
+    import cv2,torch,pipeline
+    import qr_live as qr
+    detector,actual=pipeline.build_detector('igpu','n');assert actual=='igpu'
+    decode=qr.create_decoder();frame=fixture_frame(2)
+    original_torch=torch.get_num_threads();original_cv=cv2.getNumThreads()
+    rows={}
+    try:
+        for policy in ('baseline','torch-one','opencv-one','restored'):
+            torch.set_num_threads(1 if policy=='torch-one' else original_torch)
+            cv2.setNumThreads(1 if policy=='opencv-one' else original_cv)
+            for _ in range(3):detector.detect(frame)
+            start=time.monotonic();t=os.times();cpu=t.user+t.system;latencies=[];decoded=0
+            for i in range(40):
+                before=time.perf_counter();boxes=detector.detect(frame)
+                tokens=[]
+                for x1,y1,x2,y2,_ in boxes:tokens+=decode(frame[y1:y2,x1:x2])
+                decoded+=TOKENS[0] in tokens
+                latencies.append(1000*(time.perf_counter()-before))
+                time.sleep(max(0,start+(i+1)/TARGET_FPS-time.monotonic()))
+            elapsed=time.monotonic()-start;t=os.times()
+            rows[policy]={'cpu_cores':(t.user+t.system-cpu)/elapsed,'fps':40/elapsed,'decoded_frames':decoded,'frames':40,'processing_p95_ms':percentile(latencies),'torch_threads':torch.get_num_threads(),'opencv_threads':cv2.getNumThreads()}
+    finally:
+        torch.set_num_threads(original_torch);cv2.setNumThreads(original_cv)
+    return {'scope':'Thread-pool diagnostic only, not RTSP qualification','pipeline':actual,'profiles':rows}
+
+
 if __name__=='__main__':
     # Internal fixture worker, controlled by the committed qualification runner.
     request=json.load(sys.stdin)
+    if request.get('microprofile'):
+        result=microprofile();work=Path(request['work']);work.mkdir(parents=True,exist_ok=False);(work/'result.json').write_text(json.dumps(result));print('RESULT_JSON '+json.dumps(result),flush=True);sys.exit(0)
     result=run_profile(request['work'],request['port'],diagnostic=request.get('diagnostic'))
     print('RESULT_JSON '+json.dumps(result),flush=True)
     validate(result,cpu_budget=not request.get('diagnostic_only',False))
