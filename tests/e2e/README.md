@@ -74,3 +74,26 @@ alongside the exact source commit and image digest.
 The optional `microprofile()` diagnostic changes PyTorch and OpenCV pool sizes
 one at a time. It identifies the CPU pool responsible but cannot substitute for
 the RTSP accuracy/latency qualification.
+
+For an already-published candidate, pass its immutable digest as the fixed
+profile's `image` and set `use_image_source=True`. This exercises the actual
+packaged modules instead of the mounted source; the runner checks every runtime
+module hash against the committed snapshot. Keep the original immutable image
+for the two controls.
+
+A qualification can call the committed entry point without any live config:
+
+```python
+from tools.qualify_cpu import run
+run(source_snapshot, output_directory,
+    image=original_image_digest, model_container=approved_model_cache_container,
+    mediamtx=pinned_fixture_binary,
+    profiles=[{"name": "baseline", "baseline": True},
+              {"name": "fixed", "image": candidate_image_digest,
+               "use_image_source": True},
+              {"name": "restored", "baseline": True}])
+```
+
+The regression also exercises a Torch-first import order, matching GPU
+capability discovery before Ultralytics initialization. The original pool size
+is observed rather than forced; the fixed Intel path must bound it to one.
