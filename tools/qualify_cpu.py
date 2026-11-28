@@ -85,7 +85,7 @@ def run(root,output,*,image,model_container,mediamtx,profiles):
             result['baseline_regression_reproduced']=True
             result['status']='passed'
         else:
-            result['status']='measured' 
+            result['status']='measured'
     except BaseException as error:
         result['error_type']=type(error).__name__
         result['error']=str(error)[:800]

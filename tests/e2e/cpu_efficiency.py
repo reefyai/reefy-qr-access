@@ -86,8 +86,8 @@ def frame_code(frame):
 
 
 def make_fixture(work):
-    output=work/'presentations.hevc'
-    command=['ffmpeg','-y','-hide_banner','-loglevel','error','-f','rawvideo','-pix_fmt','bgr24','-s','1280x720','-r',str(SOURCE_FPS),'-i','-','-an','-c:v','libx265','-preset','ultrafast','-threads','2','-x265-params','pools=2:bframes=0:keyint=15:min-keyint=15:scenecut=0:log-level=error',str(output)]
+    output=work/'presentations.mp4'
+    command=['ffmpeg','-y','-hide_banner','-loglevel','error','-f','rawvideo','-pix_fmt','bgr24','-s','1280x720','-r',str(SOURCE_FPS),'-i','-','-an','-c:v','libx265','-preset','ultrafast','-threads','2','-x265-params','pools=2:bframes=0:keyint=15:min-keyint=15:scenecut=0:log-level=error','-movflags','+faststart',str(output)]
     process=subprocess.Popen(command,stdin=subprocess.PIPE)
     try:
         for code in range(1,9):
@@ -111,7 +111,6 @@ def measure(work, port, *, diagnostic=None):
     db.init_db()
     user=db.create_user('Synthetic benchmark','fixture@example.invalid','Invented address')
     for token in TOKENS[:3]:db.create_token_for_user(user,token)
-    db.get_db().close()
     detector,actual=pipeline.build_detector('igpu','n')
     assert actual=='igpu', 'Requested GPU inference fell back'
     if diagnostic=='torch-one':
@@ -205,7 +204,9 @@ def measure(work, port, *, diagnostic=None):
     entries=[e for e in state['entries'] if e['measured'] and e['last']-e['first']>=1]
     presentations=[e for e in entries if e['code']%2==0]
     latencies=[1000*(e.get('granted_at',e['decoded_at'])-e['first']) for e in presentations if 'decoded_at' in e]
-    result={'pipeline':actual,'decode':video_decode.get_active(),'execution_devices':execution,'target_fps':TARGET_FPS,'seconds':elapsed,'fps':len(state['frames'])/elapsed,'cpu_cores':(end_cpu-state['start_cpu']+max(0,end_child-state['start_child']))/elapsed,'processing_p95_ms':percentile([r['processing_ms'] for r in state['frames']]),'presentation_latency_p95_ms':percentile(latencies),'eligible_presentations':len(presentations),'missed_presentations':sum(TOKENS[e['code']//2-1] not in e['tokens'] for e in presentations),'wrong_decodes':state['wrong_decodes'],'wrong_grants':state['wrong_grants'],'valid_grants':sum(e['granted'] for e in presentations if e['code']<8),'denied_presentations':sum(bool(e['tokens']) and not e['granted'] for e in presentations if e['code']==8),'blank_presentations':sum(e['code']%2==1 for e in entries),'torch_threads':torch.get_num_threads(),'runtime_source_sha256':{p.__name__:hashlib.sha256(Path(p.__file__).read_bytes()).hexdigest() for p in (pipeline,qr,video_decode)},'owned_readers_stopped':all(not r.is_alive() for r in qr._camera_readers),'synthetic_config_preserved':hashlib.sha256(config_path.read_bytes()).hexdigest()==config_hash}
+    result={'pipeline':actual,'decode':video_decode.get_active(),'execution_devices':execution,'target_fps':TARGET_FPS,'seconds':elapsed,'fps':len(state['frames'])/elapsed,'cpu_cores':(end_cpu-state['start_cpu']+max(0,end_child-state['start_child']))/elapsed,'processing_p95_ms':percentile([r['processing_ms'] for r in state['frames']]),'presentation_latency_p95_ms':percentile(latencies),'eligible_presentations':len(presentations),'missed_presentations':sum(TOKENS[e['code']//2-1] not in e['tokens'] for e in presentations),'wrong_decodes':state['wrong_decodes'],'wrong_grants':state['wrong_grants'],'valid_grants':sum(e['granted'] for e in presentations if e['code']<8),'denied_presentations':sum(bool(e['tokens']) and not e['granted'] for e in presentations if e['code']==8),'blank_presentations':sum(e['code']%2==1 for e in entries),'torch_threads':torch.get_num_threads(),'runtime_source_sha256':{p.__name__:hashlib.sha256(Path(p.__file__).read_bytes()).hexdigest() for p in (pipeline,qr,video_decode)},'owned_readers_stopped':all(not r.is_alive() for r in qr._camera_readers),'synthetic_config_preserved':hashlib.sha256(config_path.read_bytes()).hexdigest()==config_hash and db.get_all_active_tokens()==set(TOKENS[:3]),'audit_events':db.get_db().execute('SELECT count(*) FROM access_log').fetchone()[0]}
+    assert result['audit_events']>=result['valid_grants']+result['denied_presentations'], 'Synthetic authorization/audit path did not run'
+    db.get_db().close()
     return result
 
 
