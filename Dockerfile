@@ -107,6 +107,7 @@ RUN python3 -m unittest \
     tests.test_pipeline \
     tests.test_perf_regression \
     tests.test_cpu_efficiency \
+    tests.test_ci_build \
     tests.test_lazy_preprocess \
     tests.test_stacking_decoder \
     tests.test_onvif_opener \

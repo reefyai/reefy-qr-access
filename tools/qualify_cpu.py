@@ -52,8 +52,10 @@ def run(root,output,*,image,model_container,mediamtx,profiles):
             label=profile['name'];assert re.fullmatch('[a-z0-9-]+',label)
             hostwork=output/label
             request={'work':'/observations/'+label,'port':35554,'diagnostic':profile.get('diagnostic'),'diagnostic_only':True,'microprofile':profile.get('microprofile',False)}
-            source='/app' if profile.get('baseline') else '/qualification'
-            args=['docker','run','-i','--rm','--name',name,'--label',LABEL+'='+token,'--network','none','--memory','3g','--memory-swap','3g','--pids-limit','512','--device','intel.com/gpu=all','--mount','type=bind,src='+str(root)+',dst=/qualification,readonly','--mount','type=bind,src='+str(output)+',dst=/observations','--mount','type=bind,src='+str(Path(mediamtx).resolve())+',dst=/fixtures/mediamtx,readonly','--mount','type=volume,src='+model_volume+',dst=/models','-e','MODEL_CACHE=/models','-e','QR_CPU_MEDIAMTX=/fixtures/mediamtx','-e','QR_CPU_APP_ROOT='+source,image,'python3','/qualification/tests/e2e/cpu_efficiency.py']
+            source='/app' if profile.get('baseline') or profile.get('use_image_source') else '/qualification'
+            profile_image=profile.get('image',image)
+            assert re.fullmatch(r'.+@sha256:[a-f0-9]{64}',profile_image), 'Profile image must be immutable'
+            args=['docker','run','-i','--rm','--name',name,'--label',LABEL+'='+token,'--network','none','--memory','3g','--memory-swap','3g','--pids-limit','512','--device','intel.com/gpu=all','--mount','type=bind,src='+str(root)+',dst=/qualification,readonly','--mount','type=bind,src='+str(output)+',dst=/observations','--mount','type=bind,src='+str(Path(mediamtx).resolve())+',dst=/fixtures/mediamtx,readonly','--mount','type=volume,src='+model_volume+',dst=/models','-e','MODEL_CACHE=/models','-e','QR_CPU_MEDIAMTX=/fixtures/mediamtx','-e','QR_CPU_APP_ROOT='+source,profile_image,'python3','/qualification/tests/e2e/cpu_efficiency.py']
             log=output/(label+'.log')
             with log.open('w') as stream:
                 process=subprocess.Popen(args,stdin=subprocess.PIPE,stdout=stream,stderr=subprocess.STDOUT,text=True)
@@ -69,7 +71,7 @@ def run(root,output,*,image,model_container,mediamtx,profiles):
                     if process.poll() is None:
                         command('docker','rm','-f',name)
                         process.wait(timeout=20)
-            row=json.loads((hostwork/'result.json').read_text());result['profiles'][label]=row
+            row=json.loads((hostwork/'result.json').read_text());row['image']=profile_image;result['profiles'][label]=row
             (output/'result.json').write_text(json.dumps(result,indent=2))
         if set(result['profiles']) == {'baseline','fixed','restored'}:
             import importlib.util
@@ -79,7 +81,8 @@ def run(root,output,*,image,model_container,mediamtx,profiles):
             assert baseline['cpu_cores']>1 and restored['cpu_cores']>1, 'CPU regression did not reproduce on the unmodified image'
             assert baseline['runtime_source_sha256']==restored['runtime_source_sha256']
             assert baseline['runtime_source_sha256']['pipeline']!=fixed['runtime_source_sha256']['pipeline']
-            assert fixed['runtime_source_sha256']['pipeline']==hashlib.sha256((root/'pipeline.py').read_bytes()).hexdigest()
+            for module,digest in fixed['runtime_source_sha256'].items():
+                assert digest==hashlib.sha256((root/(module+'.py')).read_bytes()).hexdigest(), 'Packaged source mismatch: '+module
             result['comparison']=gate.compare(baseline,fixed)
             result['restored_comparison']=gate.compare(restored,fixed)
             result['baseline_regression_reproduced']=True
