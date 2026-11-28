@@ -53,7 +53,7 @@ def run(root,output,*,image,model_container,mediamtx,profiles):
             hostwork=output/label
             request={'work':'/observations/'+label,'port':35554,'diagnostic':profile.get('diagnostic'),'diagnostic_only':True}
             source='/app' if profile.get('baseline') else '/qualification'
-            args=['docker','run','--rm','--name',name,'--label',LABEL+'='+token,'--network','none','--memory','3g','--memory-swap','3g','--pids-limit','512','--device','intel.com/gpu=all','--mount','type=bind,src='+str(root)+',dst=/qualification,readonly','--mount','type=bind,src='+str(output)+',dst=/observations','--mount','type=bind,src='+str(Path(mediamtx).resolve())+',dst=/fixtures/mediamtx,readonly','--mount','type=volume,src='+model_volume+',dst=/models','-e','MODEL_CACHE=/models','-e','QR_CPU_MEDIAMTX=/fixtures/mediamtx','-e','QR_CPU_APP_ROOT='+source,image,'python3','/qualification/tests/e2e/cpu_efficiency.py']
+            args=['docker','run','-i','--rm','--name',name,'--label',LABEL+'='+token,'--network','none','--memory','3g','--memory-swap','3g','--pids-limit','512','--device','intel.com/gpu=all','--mount','type=bind,src='+str(root)+',dst=/qualification,readonly','--mount','type=bind,src='+str(output)+',dst=/observations','--mount','type=bind,src='+str(Path(mediamtx).resolve())+',dst=/fixtures/mediamtx,readonly','--mount','type=volume,src='+model_volume+',dst=/models','-e','MODEL_CACHE=/models','-e','QR_CPU_MEDIAMTX=/fixtures/mediamtx','-e','QR_CPU_APP_ROOT='+source,image,'python3','/qualification/tests/e2e/cpu_efficiency.py']
             log=output/(label+'.log')
             with log.open('w') as stream:
                 process=subprocess.Popen(args,stdin=subprocess.PIPE,stdout=stream,stderr=subprocess.STDOUT,text=True)

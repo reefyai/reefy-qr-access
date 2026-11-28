@@ -23,6 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 TARGET_FPS = 10
 SOURCE_FPS = 15
 SECONDS = 60
+MEDIAMTX_BINARY_SHA256 = 'b59ecfdaa4ad9aad2281fda1ed46a73eaa0f08fb0d6271a287e87506fd9df2e7'
 TOKENS = ['synthetic-access-clear', 'synthetic-access-rotated', 'synthetic-access-small', 'synthetic-denied-token']
 
 
@@ -203,6 +204,7 @@ def run_profile(work, port, *, diagnostic=None):
     work=Path(work);work.mkdir(parents=True,exist_ok=False)
     video=make_fixture(work)
     server_path=Path(os.environ['QR_CPU_MEDIAMTX']) if os.environ.get('QR_CPU_MEDIAMTX') else ensure_mediamtx(work)
+    assert hashlib.sha256(server_path.read_bytes()).hexdigest()==MEDIAMTX_BINARY_SHA256, 'Synthetic relay binary drifted'
     server=subprocess.Popen([str(server_path)],cwd=work,env=dict(os.environ,MTX_RTSPADDRESS=f':{port}',MTX_APIADDRESS=f'127.0.0.1:{port+1}',MTX_HLS='no',MTX_WEBRTC='no',MTX_RTMP='no',MTX_SRT='no'),stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
     time.sleep(1)
     publisher=subprocess.Popen(['ffmpeg','-hide_banner','-loglevel','error','-re','-stream_loop','-1','-i',str(video),'-c','copy','-f','rtsp',f'rtsp://127.0.0.1:{port}/cam0'],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
