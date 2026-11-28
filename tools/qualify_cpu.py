@@ -71,7 +71,21 @@ def run(root,output,*,image,model_container,mediamtx,profiles):
                         process.wait(timeout=20)
             row=json.loads((hostwork/'result.json').read_text());result['profiles'][label]=row
             (output/'result.json').write_text(json.dumps(result,indent=2))
-        result['status']='measured'
+        if set(result['profiles']) == {'baseline','fixed','restored'}:
+            import importlib.util
+            spec=importlib.util.spec_from_file_location('qr_cpu_gate',root/'tests/e2e/cpu_efficiency.py')
+            gate=importlib.util.module_from_spec(spec);spec.loader.exec_module(gate)
+            baseline=result['profiles']['baseline'];fixed=result['profiles']['fixed'];restored=result['profiles']['restored']
+            assert baseline['cpu_cores']>1 and restored['cpu_cores']>1, 'CPU regression did not reproduce on the unmodified image'
+            assert baseline['runtime_source_sha256']==restored['runtime_source_sha256']
+            assert baseline['runtime_source_sha256']['pipeline']!=fixed['runtime_source_sha256']['pipeline']
+            assert fixed['runtime_source_sha256']['pipeline']==hashlib.sha256((root/'pipeline.py').read_bytes()).hexdigest()
+            result['comparison']=gate.compare(baseline,fixed)
+            result['restored_comparison']=gate.compare(restored,fixed)
+            result['baseline_regression_reproduced']=True
+            result['status']='passed'
+        else:
+            result['status']='measured' 
     except BaseException as error:
         result['error_type']=type(error).__name__
         result['error']=str(error)[:800]

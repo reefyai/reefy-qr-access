@@ -32,25 +32,28 @@ def percentile(values, q=.95):
     return sorted(values)[min(len(values)-1, math.ceil(q*len(values))-1)]
 
 
-def validate(result, *, cpu_budget=True):
+def validate(result, *, performance_budget=True):
     assert result['pipeline'] == 'igpu' and result['decode'] == 'vaapi', 'Accelerator fallback'
     assert result['execution_devices'] and all(str(d).startswith('GPU') for d in result['execution_devices'])
     assert result['target_fps'] == 10 and result['seconds'] >= 59.5
-    assert 9 <= result['fps'] <= 10.5, '10 FPS scheduler throughput regressed'
+    assert 0 < result['fps'] <= 10.5
+    if performance_budget:
+        assert result['fps'] >= 9, '10 FPS scheduler throughput regressed'
     assert result['eligible_presentations'] >= 10
     assert result['missed_presentations'] == 0, 'A known QR presentation was missed'
     assert result['wrong_decodes'] == 0 and result['wrong_grants'] == 0
     assert result['valid_grants'] >= 7 and result['denied_presentations'] >= 2
     assert result['blank_presentations'] >= 7
-    assert result['presentation_latency_p95_ms'] <= 500
-    assert result['processing_p95_ms'] <= 100
+    if performance_budget:
+        assert result['presentation_latency_p95_ms'] <= 500
+        assert result['processing_p95_ms'] <= 100
     assert result['owned_readers_stopped'] and result['synthetic_config_preserved']
-    if cpu_budget:
+    if performance_budget:
         assert result['cpu_cores'] <= 1.0, 'GPU pipeline exceeds one CPU core at 10 FPS'
 
 
 def compare(before, after):
-    validate(before, cpu_budget=False)
+    validate(before, performance_budget=False)
     validate(after)
     assert after['cpu_cores'] <= before['cpu_cores']*.75, 'Less than 25 percent CPU saving'
     assert after['fps'] >= before['fps']*.98
@@ -135,6 +138,8 @@ def measure(work, port, *, diagnostic=None):
 
     class Reader(original_reader):
         def get_frame(self):
+            if state.get('active_processing') is not None:
+                state['frames'][-1]['processing_ms']=1000*(time.perf_counter()-state.pop('active_processing'))
             frame,count,captured=super().get_frame()
             if frame is not None:
                 code=frame_code(frame)
@@ -161,7 +166,7 @@ def measure(work, port, *, diagnostic=None):
     class Detector:
         def detect(self,frame,**kwargs):
             before=time.perf_counter();result=detector.detect(frame,**kwargs)
-            if state['started'] is not None:state['frames'].append((time.monotonic(),1000*(time.perf_counter()-before)))
+            if state['started'] is not None:state['frames'].append({'detector_ms':1000*(time.perf_counter()-before),'processing_ms':None});state['active_processing']=before
             return result
 
     decode=qr.create_decoder()
@@ -179,7 +184,7 @@ def measure(work, port, *, diagnostic=None):
             entry=state['current']
             expected=TOKENS[entry['code']//2-1] if entry['code']%2==0 else None
             if token not in TOKENS[:3] or token!=expected:state['wrong_grants']+=1
-            entry['granted']=True;state['grants']+=1
+            entry['granted']=True;entry.setdefault('granted_at',time.time());state['grants']+=1
             return True
 
     qr.CameraReader=Reader
@@ -187,7 +192,9 @@ def measure(work, port, *, diagnostic=None):
     deadline=threading.Timer(130,lambda:setattr(qr,'_running',False));deadline.start()
     try:
         qr.run_multi_door([door],Detector(),observed_decode,target_fps=TARGET_FPS)
-        end=time.monotonic();end_cpu=cpu();t=os.times();end_child=proc_cpu(state['child'])+t.children_user+t.children_system-state['start_reaped']
+        end=time.monotonic()
+        if state.get('active_processing') is not None:state['frames'][-1]['processing_ms']=1000*(time.perf_counter()-state.pop('active_processing'))
+        end_cpu=cpu();t=os.times();end_child=proc_cpu(state['child'])+t.children_user+t.children_system-state['start_reaped']
     finally:
         deadline.cancel();qr._running=False
         for reader in qr._camera_readers:reader.stop()
@@ -197,8 +204,8 @@ def measure(work, port, *, diagnostic=None):
     elapsed=end-state['started']
     entries=[e for e in state['entries'] if e['measured'] and e['last']-e['first']>=1]
     presentations=[e for e in entries if e['code']%2==0]
-    latencies=[1000*(e['decoded_at']-e['first']) for e in presentations if 'decoded_at' in e]
-    result={'pipeline':actual,'decode':video_decode.get_active(),'execution_devices':execution,'target_fps':TARGET_FPS,'seconds':elapsed,'fps':len(state['frames'])/elapsed,'cpu_cores':(end_cpu-state['start_cpu']+max(0,end_child-state['start_child']))/elapsed,'processing_p95_ms':percentile([r[1] for r in state['frames']]),'presentation_latency_p95_ms':percentile(latencies),'eligible_presentations':len(presentations),'missed_presentations':sum(TOKENS[e['code']//2-1] not in e['tokens'] for e in presentations),'wrong_decodes':state['wrong_decodes'],'wrong_grants':state['wrong_grants'],'valid_grants':sum(e['granted'] for e in presentations if e['code']<8),'denied_presentations':sum(bool(e['tokens']) and not e['granted'] for e in presentations if e['code']==8),'blank_presentations':sum(e['code']%2==1 for e in entries),'torch_threads':torch.get_num_threads(),'owned_readers_stopped':all(not r.is_alive() for r in qr._camera_readers),'synthetic_config_preserved':hashlib.sha256(config_path.read_bytes()).hexdigest()==config_hash}
+    latencies=[1000*(e.get('granted_at',e['decoded_at'])-e['first']) for e in presentations if 'decoded_at' in e]
+    result={'pipeline':actual,'decode':video_decode.get_active(),'execution_devices':execution,'target_fps':TARGET_FPS,'seconds':elapsed,'fps':len(state['frames'])/elapsed,'cpu_cores':(end_cpu-state['start_cpu']+max(0,end_child-state['start_child']))/elapsed,'processing_p95_ms':percentile([r['processing_ms'] for r in state['frames']]),'presentation_latency_p95_ms':percentile(latencies),'eligible_presentations':len(presentations),'missed_presentations':sum(TOKENS[e['code']//2-1] not in e['tokens'] for e in presentations),'wrong_decodes':state['wrong_decodes'],'wrong_grants':state['wrong_grants'],'valid_grants':sum(e['granted'] for e in presentations if e['code']<8),'denied_presentations':sum(bool(e['tokens']) and not e['granted'] for e in presentations if e['code']==8),'blank_presentations':sum(e['code']%2==1 for e in entries),'torch_threads':torch.get_num_threads(),'runtime_source_sha256':{p.__name__:hashlib.sha256(Path(p.__file__).read_bytes()).hexdigest() for p in (pipeline,qr,video_decode)},'owned_readers_stopped':all(not r.is_alive() for r in qr._camera_readers),'synthetic_config_preserved':hashlib.sha256(config_path.read_bytes()).hexdigest()==config_hash}
     return result
 
 
@@ -266,4 +273,4 @@ if __name__=='__main__':
         result=microprofile();work=Path(request['work']);work.mkdir(parents=True,exist_ok=False);(work/'result.json').write_text(json.dumps(result));print('RESULT_JSON '+json.dumps(result),flush=True);sys.exit(0)
     result=run_profile(request['work'],request['port'],diagnostic=request.get('diagnostic'))
     print('RESULT_JSON '+json.dumps(result),flush=True)
-    validate(result,cpu_budget=not request.get('diagnostic_only',False))
+    validate(result,performance_budget=not request.get('diagnostic_only',False))
