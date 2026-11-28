@@ -111,6 +111,8 @@ def measure(work, port, *, diagnostic=None):
     # This directory is new and owned by the test, never an installed app's data.
     os.environ['QR_CONFIG_DIR']=str(work/'config')
     sys.path.insert(0,str(ROOT))
+    # Cover Torch-first GPU discovery as well as library-initialized pools.
+    import torch
     import qr_live as qr
     import pipeline
     import video_decode

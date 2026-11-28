@@ -611,35 +611,36 @@ def create_decoder():
 
 
 def preprocess_variants(crop):
+    # Try the original image before allocating any fallback transforms.
+    yield crop
     gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
     h, w = crop.shape[:2]
-    variants = [crop]
 
     blk = max(51, (min(h, w) // 4) | 1)
     adapt = cv2.adaptiveThreshold(gray, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C,
                                   cv2.THRESH_BINARY, blk, 10)
-    variants.append(adapt)
+    yield adapt
 
     clahe = cv2.createCLAHE(clipLimit=3.0, tileGridSize=(4, 4))
     clahe_img = clahe.apply(gray)
     _, clahe_otsu = cv2.threshold(clahe_img, 0, 255,
                                   cv2.THRESH_BINARY + cv2.THRESH_OTSU)
-    variants.append(clahe_otsu)
+    yield clahe_otsu
 
     up = cv2.resize(crop, (w * 2, h * 2), interpolation=cv2.INTER_CUBIC)
-    variants.append(up)
-    variants.append(clahe_img)
+    yield up
+    yield clahe_img
 
     if h > 100 and w > 100:
         down = cv2.resize(crop, (w // 2, h // 2), interpolation=cv2.INTER_AREA)
-        variants.append(down)
+        yield down
 
     blurred = cv2.GaussianBlur(gray, (0, 0), sigmaX=3)
     sharp = cv2.addWeighted(gray, 2.0, blurred, -1.0, 0)
-    variants.append(sharp)
+    yield sharp
 
     _, otsu = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
-    variants.append(otsu)
+    yield otsu
 
     hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
     glare_mask = cv2.inRange(hsv, (0, 0, 200), (180, 30, 255))
@@ -647,9 +648,9 @@ def preprocess_variants(crop):
         kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
         glare_mask = cv2.dilate(glare_mask, kernel, iterations=2)
         inpainted = cv2.inpaint(crop, glare_mask, 5, cv2.INPAINT_TELEA)
-        variants.append(inpainted)
+        yield inpainted
 
-    return variants
+    return
 
 
 def decode_with_preprocess(decode_fn, crop):
